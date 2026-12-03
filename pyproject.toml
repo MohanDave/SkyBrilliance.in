@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "assay-agents"
+version = "0.1.0"
+description = "Deterministic verification and evidence reports for AI agent outputs."
+readme = "README.md"
+requires-python = ">=3.9"
+authors = [{ name = "SkyBrilliance" }]
+dependencies = []
+keywords = ["ai", "agents", "evaluation", "verification", "llm", "grounding"]
+
+[project.scripts]
+assay = "assay.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

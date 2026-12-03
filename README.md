@@ -1,67 +1,99 @@
-# Sentinel
+# Assay
 
-Agentic anomaly detection for small-business metrics. Give it a CSV of a
-metric over time (website sessions, engagement rate, orders — anything with
-a date and a number), and it tells you when something changed and offers a
-plain-English read on what to check.
+Deterministic verification and evidence reports for AI agent outputs.
 
-Built by SkyBrilliance to encode, in code, the kind of trend-decline catch
-we've previously done manually for clients.
+Agents that write reports, summaries, or answers can state numbers and dates that are not in the data they were given. Assay checks an agent's output against its source facts with plain code (no second model guessing), and produces a report an auditor can file.
 
-## Architecture — 3 agents, only 2 are LLM calls
+**Status: v0.1, early.** One check does real work today (claim grounding). Planned checks are listed in `docs/ROADMAP.md`. Not yet published to PyPI.
 
-| Agent | Type | Job |
-|---|---|---|
-| 1. Cleaner | LLM | Sanity-checks the data for obvious quality issues |
-| 2. Detector | **Deterministic** | Rolling mean/stddev z-score anomaly detection |
-| 3. Narrator | LLM | Turns flagged anomalies into a plain-English brief |
+## What v0.1 does
 
-**Why Agent 2 isn't an LLM call:** anomaly detection on numeric time series
-is arithmetic. An LLM is slower, more expensive, and non-deterministic for a
-job a rolling z-score does exactly and reproducibly. The LLM's job is
-*interpretation* (agents 1 and 3), not *arithmetic* (agent 2). This is a
-deliberate architecture choice, not a limitation.
+| Piece | What it does |
+|---|---|
+| `check_grounding` | Every date and number in an output must appear in the facts (nested JSON-like data), matched at the precision written, with character positions for each finding |
+| `check_structure` | Output must be valid JSON with the required keys and types |
+| Evidence report | Markdown or JSON: result, findings with context, the rules applied, what the check does not prove, and SHA-256 fingerprints of the output and facts |
+| Fault-injection harness | Injects known faults into clean outputs and measures what a check catches, including the faults it cannot catch |
+| CLI | `assay check` (exit code 1 on failure, for CI) and `assay eval` |
 
-## Quick start
+## Install
 
 ```bash
-# Works immediately, no API key needed — runs Agent 2 standalone,
-# writes sample_data_brief.md
-python sentinel.py sample_data.csv --value-column sessions
-
-# Full pipeline (Agents 1 and 3 activate)
-export ANTHROPIC_API_KEY=your_key_here
-python sentinel.py sample_data.csv --value-column sessions
+pip install -e .
 ```
 
-Output: prints progress to stdout AND writes a markdown brief
-(`<csv_name>_brief.md` by default) with a summary table of detected
-episodes and the narrative writeup.
+Requires Python 3.9 or later. No third-party dependencies.
 
-Flags:
-- `--date-column` (default: `date`)
-- `--value-column` (required)
-- `--window` — rolling window size in days (default: 14)
-- `--z-threshold` — how many standard deviations count as anomalous (default: 2.0)
-- `--output` — custom path for the markdown brief
-- `--no-md` — skip writing the markdown file, stdout only
+## Use
 
-## Current limitations 
+Command line:
 
-- Single metric, single CSV, single run — no scheduling, no multi-metric
-  correlation yet.
-- Z-score threshold is a blunt instrument on noisy/seasonal data. It hasn't
-  been validated against real client data yet — tune `--window` and
-  `--z-threshold` before trusting it on anything live.
-- Agent 1 currently only reviews a small sample of the data, not the full
-  raw file. A fuller version would feed it the raw unparsed CSV text and
-  have it return normalized JSON.
-- No tests yet (next commit should add unit tests for `detect_anomalies`
-  and `merge_consecutive_anomalies` — the deterministic core is the part
-  most worth testing rigorously).
+```bash
+assay check output.txt --facts facts.json --date-range 2026-04-10:2026-04-12
+```
 
-## Roadmap
+Exit code 0 means every figure and date was found in the facts, 1 means at least one was not, and 2 means bad input. Add `--format json` for a machine-readable report or `--out report.md` to write a file.
 
-- Multi-metric correlation ("sessions dropped, did ad spend also change?")
-- Scheduled runs + email/Slack delivery of the brief
-- Support for common export formats beyond generic CSV (GA4, Shopify, IG Insights)
+Python:
+
+```python
+from assay import check_grounding
+from assay.report import build_report, render_markdown
+
+facts = [{"start": "2026-04-10", "end": "2026-04-12", "average_value": 401.7}]
+text = "Sessions averaged 401.7 from 2026-04-10 to 2026-04-12. Revenue rose 12%."
+
+result = check_grounding(text, facts, date_ranges=[("2026-04-10", "2026-04-12")])
+print(result.passed)                       # False
+print(result.findings[0].message)          # number '12' does not match any figure in the facts
+
+report = build_report([result], output_text=text, facts=facts)
+print(render_markdown(report))
+```
+
+## What it does not do
+
+The grounding check proves a figure is **present** in the facts, not that it is **attributed to the right thing**. An output that swaps two real numbers passes. The evaluation reports this as a known blind spot (see `docs/methodology.md`). It also does not read numbers written as words and does not judge wording or meaning.
+
+## Evaluate
+
+```bash
+assay eval grounding --cases 500 --seed 1
+```
+
+Latest results are in `docs/eval_grounding.md`. Read `docs/methodology.md` before quoting them: the faults that score 100% are caught by construction, and the real value of the harness is the blind spots it exposes.
+
+## Layout
+
+```
+src/assay/
+  core.py             Finding, CheckResult
+  checks/
+    grounding.py      figures and dates vs source facts
+    structure.py      JSON shape validation
+  harness/
+    cases.py          synthetic clean cases
+    faults.py         fault injectors
+    evaluate.py       scoring and rendering
+  report.py           evidence reports (Markdown / JSON)
+  cli.py              assay check, assay eval
+tests/                76 unit tests, including parity with Sentinel
+examples/
+  sentinel_pipeline/  the Sentinel prototype this library was extracted from
+docs/                 concepts, methodology, roadmap, evaluation results
+```
+
+## Tests
+
+```bash
+pip install -e .
+python -m unittest discover -s tests
+```
+
+## Origin
+
+Assay was extracted from Sentinel, an anomaly-detection pipeline whose narrator had to be prevented from stating figures not in the data. `tests/test_sentinel_parity.py` confirms the extracted check agrees with the original on the same inputs.
+
+## License
+
+Not yet chosen. Until a licence file is added, all rights are reserved.
